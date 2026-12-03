@@ -1,6 +1,10 @@
 # ClauseGuard 📄
 > Contract-intelligence platform combining LoRA-fine-tuned clause classification, citation-grounded RAG, and automated hallucination evaluation
 
+🔗 **[Live demo](https://clauseguard-v2cnt6a5kygr7xpjc9quye.streamlit.app/)**
+<!-- After you record the walkthrough video, add it on the line above, for example:
+ · 🎥 [45-second walkthrough](YOUR-VIDEO-LINK) -->
+
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat&logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=flat&logo=pytorch&logoColor=white)
 ![Hugging Face](https://img.shields.io/badge/🤗%20Transformers-FFD21E?style=flat&logoColor=black)
@@ -16,7 +20,7 @@
 |---|---|
 | Dashboard | [clauseguard-v2cnt6a5kygr7xpjc9quye.streamlit.app](https://clauseguard-v2cnt6a5kygr7xpjc9quye.streamlit.app/) |
 
-> ⚠️ Runs on Streamlit Community Cloud's free tier — first request after inactivity may take a few seconds to wake up.
+> ⚠️ Runs on Streamlit Community Cloud's free tier — the first load after inactivity may take up to ~30 seconds to wake up.
 
 ---
 
@@ -29,9 +33,23 @@ Fine-tuned on clauses extracted from [CUAD](https://www.atticusprojectai.org/cua
 | Classifier Accuracy | **89.0%** |
 | Classifier Macro-F1 | **88.2%** |
 | Risk Categories | **15** CUAD categories + NONE |
-| Training Examples | **6,507** clause-level samples |
+| Dataset Size | **6,507** clause-level samples |
 | Correct-Decline Rate (baseline prompt) | 41.7% |
-| Correct-Decline Rate (citation-or-decline prompt) | **58.3%** (+40% relative) |
+| Correct-Decline Rate (citation-or-decline prompt) | **58.3%** (+16.6 points, +40% relative) |
+
+---
+
+## 🧪 Evaluation Method
+
+- **Classifier:** `roberta-base` fine-tuned with LoRA (r=16, alpha=32, dropout 0.1, on the query and value layers) for 6 epochs at a learning rate of 2e-4. The data is split 85% train / 15% validation, stratified by class (random seed 42).
+- **Reported scores:** accuracy and macro-F1 are measured on the validation split, which was also used to pick the best epoch (by macro-F1). No separate test set was used, so the scores are slightly optimistic.
+- **RAG decline rate:** a 36-question set (answerable + deliberately unanswerable), run once with a loose baseline prompt and once with the citation-or-decline prompt. An independent NLI model (DeBERTa-v3) judges the answers, not the generating LLM.
+- With only 36 questions, treat the decline-rate improvement as indicative, not conclusive.
+
+### How the dataset was built
+- **Positive examples:** expert-annotated answer spans from CUAD-QA, kept if they are 30–1,200 characters long.
+- **NONE class:** up to 3 randomly sampled paragraphs per contract that do not overlap any annotated span.
+- The 15 most frequent categories are kept, duplicate texts are removed, and the random seed is fixed (42) so the dataset can be rebuilt.
 
 ---
 
@@ -93,7 +111,7 @@ Independently evaluated by an **NLI-based harness** (`MoritzLaurer/DeBERTa-v3-ba
 
 ### 🔍 Citation-Grounded RAG
 - Semantic retrieval via ChromaDB + sentence-transformer embeddings
-- Every answer cites the **verified page and clause number** (parsed during chunking, never guessed by the LLM)
+- Citations use the **page and clause number parsed during chunking**, which are passed to the model as metadata; the prompt forbids inventing or inferring clause numbers
 - Strict system prompt forces the model to decline rather than hallucinate when the contract doesn't address a question
 
 ### 📊 Heuristic Risk Scoring
@@ -126,8 +144,8 @@ Independently evaluated by an **NLI-based harness** (`MoritzLaurer/DeBERTa-v3-ba
 | Layer | Technology | Purpose |
 |---|---|---|
 | Fine-Tuning | PyTorch, Hugging Face Transformers, PEFT (LoRA) | Clause risk classification |
-| Retrieval | ChromaDB, sentence-transformers | Semantic clause search |
-| LLM | Groq (Llama 3.1) | Grounded answer generation |
+| Retrieval | ChromaDB, sentence-transformers (all-MiniLM-L6-v2) | Semantic clause search |
+| LLM | Groq (Llama 3.1 8B Instant) | Grounded answer generation |
 | Evaluation | NLI cross-model (DeBERTa-v3) | Independent hallucination/faithfulness scoring |
 | Dashboard | Streamlit | User-facing app |
 | Data | CUAD (Contract Understanding Atticus Dataset) | Training + evaluation source |
@@ -169,7 +187,7 @@ streamlit run dashboard_app.py
 ```
 
 ### 5 · (Optional) Re-train the classifier
-Training needs a GPU — run in Google Colab:
+Training needs a GPU — run in Google Colab, from the `src/` folder:
 ```bash
 python data_prep.py
 python train_lora_classifier.py
@@ -218,8 +236,9 @@ ChromaDB retrieves top-5 semantically relevant clauses
 LoRA classifier tags each clause with a risk category
         ↓
 Groq LLaMA 3.1 answers using ONLY the retrieved clauses
-Every claim must cite (Page X, Clause Y) — verified metadata,
-never a guessed number
+Every claim must cite (Page X, Clause Y) using the page/clause
+numbers supplied in the context — the model is told never to
+guess a number
         ↓
 If the clauses don't support an answer, the model must say so
 explicitly instead of fabricating a response
@@ -237,11 +256,14 @@ and full risk breakdown
 
 - **Risk scoring is heuristic, not legal advice** — weights reflect general contract-risk intuition, not a certified legal model. Displayed as a disclaimer in the dashboard itself.
 - **Classifier covers 15 of CUAD's 41 categories** (the most frequent, to keep per-class training data sufficient). Rarer clause types classify as NONE even when present.
+- **The train/validation split is random at clause level** (not grouped by contract), so clauses or repeated boilerplate from the same contract can appear in both sets.
+- **NONE examples are randomly sampled paragraphs**, not specially mined hard negatives, and clauses outside 30–1,200 characters are excluded from training.
 - **Evaluation set is 36 questions** across NDA and commercial-license contract types — a larger, more diverse set would tighten the hallucination-rate estimate.
 - **Clause-number extraction is regex-based**, reliable on standard numbered formats; unusually formatted contracts fall back to page-only citation.
 
 ## 🔮 What's Next
 
+- Evaluate the classifier on a held-out CUAD test split, separate from validation data
 - Contradiction detection between clauses using the existing NLI infrastructure
 - Multi-agent orchestration (LangGraph) separating retrieval, compliance flagging, and reporting into inspectable steps
 - Expanded evaluation set across more contract types
